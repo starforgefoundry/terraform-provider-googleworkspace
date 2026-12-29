@@ -127,6 +127,12 @@ func isRateLimitExceeded(err error) (bool, string) {
 	return false, ""
 }
 
+const alreadyLicensedMessage = "User already has a license for the specified product and SKU"
+
+func isAlreadyLicensed(err error) bool {
+	return isApiErrorWithCode(err, 412) && strings.Contains(err.Error(), alreadyLicensedMessage)
+}
+
 // isConcurrentUpdateError handles 412 Precondition Failed errors that occur when
 // concurrent updates are made to a resource (e.g., changing primary email while
 // modifying aliases). These errors are transient and should be retried.
@@ -136,7 +142,7 @@ func isConcurrentUpdateError(err error) (bool, string) {
 		return false, ""
 	}
 
-	if gerr.Code == 412 {
+	if gerr.Code == 412 && !isAlreadyLicensed(gerr) {
 		log.Printf("[DEBUG] Dismissed an error as retryable based on error code (concurrent update): %s", err)
 		return true, fmt.Sprintf("Retryable concurrent update error code %d", gerr.Code)
 	}

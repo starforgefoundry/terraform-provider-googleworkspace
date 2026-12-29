@@ -46,6 +46,10 @@ resource "googleworkspace_user_license" "dwight-license" {
 - `sku_id` (String) A product SKU's unique identifier. For more information about available SKUs in this version of the API, see [Product and SKU IDs](https://developers.google.com/admin-sdk/licensing/v1/how-tos/products). Changing `sku_id` will reassign the user to a different SKU within the same product.
 - `user_id` (String) The user's current primary email address. If the user's email address changes, use the new email address in your API requests.
 
+### Optional
+
+- `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
+
 ### Read-Only
 
 - `etags` (String) ETag of the resource.
@@ -53,6 +57,14 @@ resource "googleworkspace_user_license" "dwight-license" {
 - `product_name` (String) Display Name of the product.
 - `self_link` (String) Link to this page.
 - `sku_name` (String) Display Name of the SKU of the product.
+
+<a id="nestedblock--timeouts"></a>
+### Nested Schema for `timeouts`
+
+Optional:
+
+- `create` (String)
+- `update` (String)
 
 ## Import
 

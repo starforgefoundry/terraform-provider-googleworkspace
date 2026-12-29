@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -28,6 +29,11 @@ func resourceUserLicense() *schema.Resource {
 
 		Importer: &schema.ResourceImporter{
 			StateContext: resourceUserLicenseImport,
+		},
+
+		Timeouts: &schema.ResourceTimeout{
+			Create: schema.DefaultTimeout(5 * time.Minute),
+			Update: schema.DefaultTimeout(5 * time.Minute),
 		},
 
 		Schema: map[string]*schema.Schema{
@@ -85,6 +91,32 @@ func userLicenseId(productId, skuId, userId string) string {
 	return fmt.Sprintf("%s:%s:%s", productId, skuId, userId)
 }
 
+func setUserLicense(d *schema.ResourceData, la *licensing.LicenseAssignment) {
+	d.Set("product_id", la.ProductId)
+	d.Set("sku_id", la.SkuId)
+	d.Set("user_id", la.UserId)
+	d.Set("etags", la.Etags)
+	d.Set("product_name", la.ProductName)
+	d.Set("sku_name", la.SkuName)
+	d.Set("self_link", la.SelfLink)
+	d.SetId(userLicenseId(la.ProductId, la.SkuId, la.UserId))
+}
+
+func waitForUserLicense(ctx context.Context, service *licensing.LicenseAssignmentsService, timeout time.Duration, productId, skuId, userId string) (*licensing.LicenseAssignment, error) {
+	var la *licensing.LicenseAssignment
+
+	err := retryTimeDuration(ctx, timeout, func() error {
+		var err error
+		la, err = service.Get(productId, skuId, userId).Context(ctx).Do()
+		if isNotFound(err) {
+			return fmt.Errorf("timed out while waiting for user license %s", userLicenseId(productId, skuId, userId))
+		}
+		return err
+	})
+
+	return la, err
+}
+
 func resourceUserLicenseCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	var diags diag.Diagnostics
 
@@ -106,18 +138,23 @@ func resourceUserLicenseCreate(ctx context.Context, d *schema.ResourceData, meta
 		return diags
 	}
 
-	la, err := licenseAssignmentsService.Insert(productId, skuId, &licensing.LicenseAssignmentInsert{
+	_, err := licenseAssignmentsService.Insert(productId, skuId, &licensing.LicenseAssignmentInsert{
 		UserId: userId,
 	}).Do()
+	if err != nil && !isAlreadyLicensed(err) {
+		return diag.FromErr(err)
+	}
+
+	la, err := waitForUserLicense(ctx, licenseAssignmentsService, d.Timeout(schema.TimeoutCreate), productId, skuId, userId)
 	if err != nil {
 		return diag.FromErr(err)
 	}
 
-	d.SetId(userLicenseId(la.ProductId, la.SkuId, la.UserId))
+	setUserLicense(d, la)
 
 	log.Printf("[DEBUG] Finished creating User License %q", d.Id())
 
-	return resourceUserLicenseRead(ctx, d, meta)
+	return diags
 }
 
 func resourceUserLicenseRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
@@ -152,14 +189,7 @@ func resourceUserLicenseRead(ctx context.Context, d *schema.ResourceData, meta i
 		return diag.Errorf("No license assignment was returned for %s.", d.Id())
 	}
 
-	d.Set("product_id", la.ProductId)
-	d.Set("sku_id", la.SkuId)
-	d.Set("user_id", la.UserId)
-	d.Set("etags", la.Etags)
-	d.Set("product_name", la.ProductName)
-	d.Set("sku_name", la.SkuName)
-	d.Set("self_link", la.SelfLink)
-	d.SetId(userLicenseId(la.ProductId, la.SkuId, la.UserId))
+	setUserLicense(d, la)
 
 	log.Printf("[DEBUG] Finished getting User License %q", d.Id())
 
@@ -192,7 +222,7 @@ func resourceUserLicenseUpdate(ctx context.Context, d *schema.ResourceData, meta
 		return diags
 	}
 
-	la, err := licenseAssignmentsService.Patch(productId, oldSkuId, userId, &licensing.LicenseAssignment{
+	_, err := licenseAssignmentsService.Patch(productId, oldSkuId, userId, &licensing.LicenseAssignment{
 		ProductId: productId,
 		SkuId:     newSkuId,
 		UserId:    userId,
@@ -201,11 +231,16 @@ func resourceUserLicenseUpdate(ctx context.Context, d *schema.ResourceData, meta
 		return diag.FromErr(err)
 	}
 
-	d.SetId(userLicenseId(la.ProductId, la.SkuId, la.UserId))
+	la, err := waitForUserLicense(ctx, licenseAssignmentsService, d.Timeout(schema.TimeoutUpdate), productId, newSkuId, userId)
+	if err != nil {
+		return diag.FromErr(err)
+	}
+
+	setUserLicense(d, la)
 
 	log.Printf("[DEBUG] Finished updating User License %q", d.Id())
 
-	return resourceUserLicenseRead(ctx, d, meta)
+	return diags
 }
 
 func resourceUserLicenseDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
